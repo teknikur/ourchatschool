@@ -25,12 +25,12 @@ public class ClientHandler implements Runnable {
     private final Object writeLock = new Object();
 
     private PrintWriter out;
-
-    private volatile User user;
+//removed volatile
+    private User user;
 
     public ClientHandler(Socket socket, ChatServer server) {
         this.socket = Objects.requireNonNull(socket, "Socket cannot be null");
-        this.server = Objects.requireNonNull(server, "Socket cannot be null");
+        this.server = Objects.requireNonNull(server, "Server cannot be null");
     }
 
     @Override
@@ -49,7 +49,7 @@ public class ClientHandler implements Runnable {
                 handleIncomingLine(line);
             }
         } catch (IOException e) {
-            System.out.println("[ClientHandler] Connection lost for " + (user != null ? user.getUsername() : socket.getRemoteSocketAddress() + ": " + e.getMessage()));
+            System.out.println("[ClientHandler] Connection lost for " + (user != null ? user.getUsername() : socket.getRemoteSocketAddress()) + ": " + e.getMessage());
         } finally {
             synchronized (writeLock) {
                 this.out = null;
@@ -69,6 +69,10 @@ public class ClientHandler implements Runnable {
             sendPacket(Packet.error("Invalid packet format: " + e.getMessage()));
             return;
         }
+        if (packet==null||packet.getType()==null) {
+            sendPacket(Packet.error("Invalid packet format: missing packet type."));
+            return;
+        }
         if (packet.getType() != PacketType.LOGIN && this.user == null) {
             sendPacket(Packet.error("Unauthorized: send a LOGIN packet first."));
             return;
@@ -81,7 +85,7 @@ public class ClientHandler implements Runnable {
             case STATUS ->
                 handleStatus(packet);
             default ->
-                sendPacket(Packet.error("Unsupported client packet  type: " + packet.getType()));
+                sendPacket(Packet.error("Unsupported client packet type: " + packet.getType()));
         }
     }
 
@@ -95,9 +99,10 @@ public class ClientHandler implements Runnable {
             sendPacket(Packet.error("LOGIN packet was missing user payload"));
             return;
         }
-        this.user=incomingUser;
-        if (!server.registerClient(incomingUser, this)) {
-            this.user = null;
+
+        if (server.registerClient(incomingUser, this)) {
+            this.user = incomingUser;
+        }else{
             sendPacket(Packet.error("User ID '" + incomingUser.getUserId() + "' is already online."));
         }
     }
@@ -109,7 +114,7 @@ public class ClientHandler implements Runnable {
             return;
         }
         if (!this.user.getUserId().equals(msg.getSenderId())) {
-            sendPacket(Packet.error("Sender ID mismatch: cannot be equal to your own UserID"));
+            sendPacket(Packet.error("Sender ID mismatch: Shall be equal to your own UserID"));
             return;
         }
         server.routeChat(packet);
@@ -135,7 +140,4 @@ public class ClientHandler implements Runnable {
         sendJson(PacketSerializer.serialize(packet));
     }
 
-    public User getUser() {
-        return user;
-    }
 }

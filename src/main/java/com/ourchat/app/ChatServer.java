@@ -69,42 +69,67 @@ public class ChatServer {
     }
 
     public void removeClient(String userId, ClientHandler handler) {
-        if (userId != null && sessions.remove(userId, handler)) {
+        if (userId == null ||handler==null) {
+            return;
+
+        }
+        AtomicBoolean removed = new AtomicBoolean(false);
+        sessions.computeIfPresent(userId, (id,session)->{
+            if (session.handler()==handler) {
+                removed.set(true);
+                return null;
+            }
+            return session;
+        });
+        if (removed.get()) {
             System.out.println("[ChatServer] User disconnected: " + userId);
             broadcastUserList();
-
         }
     }
 
     public void routeChat(Packet packet) {
         Message msg = packet.getMessage();
-        if (msg == null) {
+        if (msg == null||msg.getRecipientId()==null||msg.getSenderId()==null) {
             return;
         }
         String wireJson = PacketSerializer.serialize(packet);
         if ("ALL".equalsIgnoreCase(msg.getRecipientId())) {
-            sessions.values().forEach(client->client.sendJson(wireJson));
+            sessions.values().forEach(session->session.handler().sendJson(wireJson));
             return;
         }
-        ClientHandler recipient = sessions.get(msg.getRecipientId());
-        ClientHandler sender = sessions.get(msg.getSenderId());
+        ClientSession recipient = sessions.get(msg.getRecipientId());
+        ClientSession sender = sessions.get(msg.getSenderId());
         
         if (recipient!=null) {
-            recipient.sendJson(wireJson);
+            recipient.handler().sendJson(wireJson);
             
             if (sender!=null&&!msg.getSenderId().equals(msg.getRecipientId())) {
-                sender.sendJson(wireJson);
+                sender.handler().sendJson(wireJson);
             }
             
         }else if(sender != null){
-            String errorJson=PacketSerializer.serialize(Packet.error("User '"+msg.getRecipientId()+ "' is currently offline!"));
-            sender.sendJson(errorJson);
+            String errorJson=PacketSerializer.serialize(
+                    Packet.error("User '"+msg.getRecipientId()+ "' is currently offline!")
+            );
+            sender.handler().sendJson(errorJson);
         }
     }
     public void updateUserStatus(String userId, UserStatus newStatus){
-        ClientHandler handler = sessions.get(userId);
-        if (handler!=null&&handler.getUser()!=null) {
-            handler.getUser().setStatus(newStatus);
+        Objects.requireNonNull(newStatus,"newStatus cannot be null");
+        if (userId==null) {
+            return;
+        }
+        AtomicBoolean updated = new AtomicBoolean(false);
+        
+        sessions.computeIfPresent(userId, (id,session)->{
+            User current = session.user();
+            if (current.getStatus()==newStatus) {
+                return session;
+            }
+            updated.set(true);
+            return new ClientSession(copyUser(current, newStatus), session.handler());
+        });
+        if (updated.get()) {
             broadcastUserList();
             
         }
